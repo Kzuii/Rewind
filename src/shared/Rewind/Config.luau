@@ -8,6 +8,7 @@ export type WeaponConfig = {
 	rateLimit: number,
 	originTolerance: number,
 	range: number?,
+	maxTargets: number?,
 	hitboxSize: Vector3?,
 	hitboxForwardOffset: number?,
 }
@@ -37,6 +38,7 @@ local Config = {
 			hitboxSize = Vector3.new(5, 5, 7),
 			hitboxForwardOffset = 3.5,
 			originTolerance = 8,
+			maxTargets = 5,
 		},
 	} :: { [string]: WeaponConfig },
 }

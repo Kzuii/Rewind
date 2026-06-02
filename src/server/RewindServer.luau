@@ -22,7 +22,6 @@ type WeaponConfig = Config.WeaponConfig
 
 local DEFAULT_PARTS = { "HumanoidRootPart", "Head" }
 local FACING_TOLERANCE = 0.35
-local MELEE_MAX_TARGETS = 5
 
 type PlayerState = {
 	shotIds: { [string]: true },
@@ -44,8 +43,9 @@ local _lastSampleAt = 0
 local _rewindActive = false
 local _initialized = false
 local _started = false
+local _debugVisualizer: { drawRewoundRoot: (Model, CFrame) -> () }? = nil
 local _debugDraw = false
-local _trove: Trove.Trove? = nil
+local _trove = Trove.new()
 
 local function serverNow(): number
 	return Workspace:GetServerTimeNow()
@@ -199,7 +199,12 @@ local function isRateLimited(player: Player, weaponId: string, rateLimit: number
 	return false
 end
 
-local function validateAttacker(player: Player, request: Types.ShotRequest, originTolerance: number): Types.RewindRejectReason?
+local function validateAttacker(
+	player: Player,
+	request: Types.ShotRequest,
+	originTolerance: number,
+	targetTime: number
+): Types.RewindRejectReason?
 	local character = player.Character
 	if not character then
 		return "no_character"
@@ -215,7 +220,17 @@ local function validateAttacker(player: Player, request: Types.ShotRequest, orig
 		return "no_character"
 	end
 
-	if (root.Position - request.origin).Magnitude > originTolerance then
+	local originPosition = root.Position
+	local entity = _entities[character]
+	if entity then
+		local rewound = entity.buffer:getInterpolatedParts(targetTime)
+		local rootCf = rewound and rewound["HumanoidRootPart"]
+		if rootCf then
+			originPosition = rootCf.Position
+		end
+	end
+
+	if (originPosition - request.origin).Magnitude > originTolerance then
 		return "origin_drift"
 	end
 
@@ -228,7 +243,7 @@ end
 
 local function runQuery(attacker: Model, request: Types.ShotRequest, weapon: WeaponConfig): { Types.HitResult }
 	if request.query.kind == "Box" then
-		return HitTest.queryBox(attacker, request.query, MELEE_MAX_TARGETS)
+		return HitTest.queryBox(attacker, request.query, weapon.maxTargets or 5)
 	end
 
 	return HitTest.queryRay(attacker, request.query, weapon.range or 500)
@@ -239,8 +254,6 @@ function RewindServer.init()
 		return
 	end
 	_initialized = true
-
-	_trove = Trove.new()
 
 	_trove:Connect(Players.PlayerAdded, function(player)
 		_playerState[player] = newPlayerState()
@@ -260,8 +273,6 @@ function RewindServer.start()
 		return
 	end
 	_started = true
-
-	assert(_trove, "RewindServer.init() first")
 
 	_trove:Connect(RunService.PostSimulation, function()
 		local now = serverNow()
@@ -283,22 +294,27 @@ function RewindServer.trackModel(model: Model, partNames: { string }?)
 		return
 	end
 
-	_entities[model] = {
+	local entity: Types.TrackedEntity = {
 		model = model,
 		partNames = partNames or DEFAULT_PARTS,
 		buffer = SnapshotBuffer.new(Config.historySeconds, Config.sampleHz),
 		lastRootPosition = nil,
 		lastSampleTime = nil,
+		_cleanup = Trove.new(),
 	}
-
-	model.AncestryChanged:Connect(function()
+	entity._cleanup:Connect(model.AncestryChanged, function()
 		if not model:IsDescendantOf(game) then
 			RewindServer.untrackModel(model)
 		end
 	end)
+	_entities[model] = entity
 end
 
 function RewindServer.untrackModel(model: Model)
+	local entity = _entities[model]
+	if entity then
+		entity._cleanup:Destroy()
+	end
 	_entities[model] = nil
 end
 
@@ -324,14 +340,19 @@ function RewindServer.query(player: Player, request: Types.ShotRequest): Types.R
 		return reject(player, "rate_limited", request)
 	end
 
-	local attackerError = validateAttacker(player, request, weapon.originTolerance or Config.maxOriginDistance)
-	if attackerError then
-		return reject(player, attackerError, request)
-	end
-
 	local targetTime, timeError = computeRewindTime(request.clientTimestamp)
 	if not targetTime or timeError then
 		return reject(player, timeError or "timestamp_stale", request)
+	end
+
+	local attackerError = validateAttacker(
+		player,
+		request,
+		weapon.originTolerance or Config.maxOriginDistance,
+		targetTime
+	)
+	if attackerError then
+		return reject(player, attackerError, request)
 	end
 
 	local character = player.Character
@@ -346,21 +367,23 @@ function RewindServer.query(player: Player, request: Types.ShotRequest): Types.R
 		return reject(player, "no_samples", request)
 	end
 
-	if _debugDraw then
-		local ok, debugViz = pcall(require, script.Parent.DebugVisualizer)
-		if ok then
-			for _, entity in _entities do
-				local parts = entity.buffer:getInterpolatedParts(targetTime)
-				local rootCf = parts and parts["HumanoidRootPart"]
-				if rootCf then
-					debugViz.drawRewoundRoot(entity.model, rootCf)
-				end
+	if _debugDraw and _debugVisualizer then
+		local viz = _debugVisualizer
+		for _, entity in _entities do
+			local parts = entity.buffer:getInterpolatedParts(targetTime)
+			local rootCf = parts and parts["HumanoidRootPart"]
+			if rootCf then
+				viz.drawRewoundRoot(entity.model, rootCf)
 			end
 		end
 	end
 
-	local hits = runQuery(character, request, weapon)
+	local ok, hits = pcall(runQuery, character, request, weapon)
 	restoreRewind()
+	if not ok then
+		warn(`[Rewind] runQuery threw: {hits}`)
+		return reject(player, "internal_error", request)
+	end
 
 	rememberShot(player, request.shotId)
 	RewindServer.ShotResolved:Fire(player, request, hits)
@@ -374,13 +397,20 @@ end
 
 function RewindServer.setDebugDraw(enabled: boolean)
 	_debugDraw = enabled
+	if enabled and not _debugVisualizer then
+		local ok, viz = pcall(require, script.Parent.DebugVisualizer)
+		if ok then
+			_debugVisualizer = viz :: { drawRewoundRoot: (Model, CFrame) -> () }
+		end
+	end
 end
 
 function RewindServer.destroy()
-	if _trove then
-		_trove:Destroy()
-		_trove = nil
+	for _, entity in _entities do
+		entity._cleanup:Destroy()
 	end
+	_trove:Destroy()
+	_trove = Trove.new()
 	table.clear(_entities)
 	table.clear(_playerState)
 	table.clear(_restoreMap)

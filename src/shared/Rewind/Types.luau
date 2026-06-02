@@ -12,6 +12,7 @@ export type TrackedEntity = {
 	buffer: SnapshotBuffer.SnapshotBuffer,
 	lastRootPosition: Vector3?,
 	lastSampleTime: number?,
+	_cleanup: { Destroy: (self: any) -> (), Connect: (self: any, ...any) -> any },
 }
 
 export type HitQueryBox = {
@@ -56,6 +57,7 @@ export type RewindRejectReason =
 	| "timestamp_future"
 	| "timestamp_stale"
 	| "no_samples"
+	| "internal_error"
 
 export type RewindQueryResult = {
 	ok: boolean,

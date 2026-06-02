@@ -4,7 +4,10 @@
 	@kzui
 ]]
 
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+
+local IS_STUDIO = RunService:IsStudio()
 
 local DebugVisualizer = {}
 
@@ -32,7 +35,7 @@ function DebugVisualizer.setEnabled(enabled: boolean)
 end
 
 function DebugVisualizer.drawPart(name: string, cf: CFrame, size: Vector3, color: Color3)
-	if not _enabled then
+	if not _enabled or not IS_STUDIO then
 		return
 	end
 

@@ -17,6 +17,12 @@ local SWORD_DAMAGE = 40
 local fireRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("DemoFire") :: RemoteEvent
 local resultRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("DemoHitResult") :: RemoteEvent
 
+local _lastFire: { [Player]: number } = {}
+
+Players.PlayerRemoving:Connect(function(player)
+	_lastFire[player] = nil
+end)
+
 local function applyHit(attacker: Player, victim: Model, weaponId: string)
 	local humanoid = victim:FindFirstChildOfClass("Humanoid")
 	if not humanoid then
@@ -29,6 +35,12 @@ local function applyHit(attacker: Player, victim: Model, weaponId: string)
 end
 
 fireRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
+	local now = os.clock()
+	if (now - (_lastFire[player] or 0)) < 0.05 then
+		return
+	end
+	_lastFire[player] = now
+
 	if not Validator.isShotRequest(payload) then
 		return
 	end

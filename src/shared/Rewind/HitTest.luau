@@ -12,6 +12,10 @@ local Types = require(script.Parent.Types)
 
 local HitTest = {}
 
+local _filterBuffer: { Instance } = table.create(1)
+
+-- [ CollisionGroup ] Engine bug: CollisionGroup is sometimes ignored by
+-- GetPartBoundsInBox. resolveCharacter is the authoritative filter. --
 local _boxParams = OverlapParams.new()
 _boxParams.FilterType = Enum.RaycastFilterType.Exclude
 _boxParams.MaxParts = Config.maxQueryParts
@@ -43,7 +47,8 @@ function HitTest.queryBox(
 	query: Types.HitQueryBox,
 	maxTargets: number
 ): { Types.HitResult }
-	_boxParams.FilterDescendantsInstances = { attacker }
+	_filterBuffer[1] = attacker
+	_boxParams.FilterDescendantsInstances = _filterBuffer
 
 	local parts = Workspace:GetPartBoundsInBox(query.cframe, query.size, _boxParams)
 	local seen: { [Model]: true } = {}
@@ -80,7 +85,8 @@ function HitTest.queryRay(
 	query: Types.HitQueryRay,
 	maxDistance: number
 ): { Types.HitResult }
-	_rayParams.FilterDescendantsInstances = { attacker }
+	_filterBuffer[1] = attacker
+	_rayParams.FilterDescendantsInstances = _filterBuffer
 
 	local direction = query.direction
 	if direction.Magnitude <= 0 then

@@ -7,6 +7,7 @@
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Config = require(ReplicatedStorage.Shared.Rewind.Config)
 local RewindServer = require(script.Parent.RewindServer)
@@ -27,7 +28,9 @@ end
 
 RewindServer.init()
 RewindServer.start()
-RewindServer.setDebugDraw(true)
+if RunService:IsStudio() then
+	RewindServer.setDebugDraw(true)
+end
 
 Players.PlayerAdded:Connect(onPlayer)
 for _, player in Players:GetPlayers() do
